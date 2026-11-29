@@ -169,7 +169,10 @@ def clean_weather(
             )
         )
         csv_clock = F.to_timestamp("DATE", "yyyy-MM-dd'T'HH:mm:ss")
-        metar_clock = F.regexp_extract("REM", r"(?:METAR|SPECI)\s+\w+\s+(\d{6})Z", 1)
+        # Some archived reports start directly with the station code.
+        metar_clock = F.regexp_extract(
+            "REM", r"(?:(?:METAR|SPECI)\s+\w+|^\s*[A-Z][A-Z0-9]{3})\s+(\d{6})Z", 1
+        )
         # Some station files use UTC; accept it only when the embedded UTC clock agrees.
         parsed = raw.join(
             F.broadcast(offsets), ["station_id", "source_year"], "left"
