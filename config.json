@@ -11,8 +11,7 @@
     },
     "taf": {
       "bronze_directory": "data/bronze/taf",
-      "silver_directory": "data/silver/taf",
-      "station_limit": 50
+      "silver_directory": "data/silver/taf"
     },
     "sigmets": {
       "bronze_directory": "data/bronze/sigmets",
