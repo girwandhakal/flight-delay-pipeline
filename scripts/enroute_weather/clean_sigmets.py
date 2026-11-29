@@ -1,9 +1,11 @@
 """Normalize domestic convective SIGMET polygons and cloud tops."""
 
+from bisect import bisect_right
 from datetime import datetime, timezone
 import math
 import re
 from xml.etree import ElementTree
+from zipfile import ZipFile
 
 
 SCHEMA = ("sigmet_id string, issue long, expire long, west double, south double, "
@@ -36,7 +38,35 @@ def stamp(value: str) -> int:
     return int(utc.timestamp())
 
 
-def read_archive(path: str) -> list[tuple]:
+def read_bulletins(path: str) -> list[tuple[str, int]]:
+    """Read scheduled regional issuance times confirmed by the bulletin text."""
+    regions = {"E": "31", "C": "32", "W": "33"}
+    with ZipFile(path) as archive:
+        if len(archive.infolist()) >= 9999:
+            raise ValueError(f"SIGMET bulletin export reached IEM's product limit: {path}")
+        bulletins = []
+        for member in archive.infolist():
+            if member.is_dir():
+                continue
+            match = re.fullmatch(r"SIG([ECW])\s*_(\d{12})(?:_[A-Z]{3})?\.txt", member.filename)
+            if not match or member.file_size > 65536:
+                raise ValueError(f"Unexpected IEM SIGMET bulletin member: {member.filename}")
+            region, clock = match.groups()
+            issued = datetime.strptime(clock, "%Y%m%d%H%M").replace(tzinfo=timezone.utc)
+            if issued.minute != 55:
+                continue
+            body = archive.read(member).decode("ascii", errors="replace")
+            header = rf"^WSUS{regions[region]}\s+KKCI\s+{clock[-6:]}(?:\s+[A-Z]{{3}})?\s*$"
+            if re.search(header, body, re.MULTILINE) and re.search(r"^CONVECTIVE SIGMET\b", body, re.MULTILINE):
+                bulletins.append((region, int(issued.timestamp())))
+        if not bulletins:
+            raise ValueError(f"No scheduled SIGMET bulletins found in {path}")
+        return bulletins
+
+
+def read_archive(
+    path: str, bulletins: dict[str, list[int]] | None = None, *, validate_duration: bool = True,
+) -> list[tuple]:
     """Read IEM KML, which carries geometries omitted from its CSV export."""
     root = ElementTree.parse(path).getroot()
     if not root.tag.endswith("}kml"):
@@ -47,8 +77,18 @@ def read_archive(path: str) -> list[tuple]:
         if attrs.get("TYPE") != "C" or not re.fullmatch(r"\d+[ECW]", attrs.get("LABEL", "")):
             continue
         issue, expire = stamp(attrs["ISSUE"]), stamp(attrs["EXPIRE"])
-        if not 0 < expire - issue <= 6 * 3600:
+        if expire <= issue:
             raise ValueError(f"Invalid active interval for {attrs['PROD_ID']}")
+        if validate_duration:
+            regional = (bulletins or {}).get(attrs["LABEL"][-1], [])
+            index = bisect_right(regional, issue)
+            next_issue = regional[index] if index < len(regional) else None
+            effective_end = min(expire, next_issue) if next_issue is not None else expire
+            if effective_end - issue > 2 * 3600:
+                raise ValueError(f"SIGMET exceeds two hours without a verified successor: {attrs['PROD_ID']}")
+            if next_issue == effective_end:
+                # The earlier advisory is inactive at the instant its replacement is issued.
+                expire = effective_end - 1
         tops = re.findall(r"\bTOPS?\s+(?:(?:TO|ABV|ABOVE|BLW|BELOW)\s+)?FL(\d{2,3})\b", attrs.get("TEXT", ""))
         identity = f"{attrs['PROD_ID']}:{attrs['LABEL']}"
         polygons = item.findall(".//{*}Polygon")

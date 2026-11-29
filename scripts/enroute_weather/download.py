@@ -1,6 +1,7 @@
 """Download and checksum the public IEM bulletin and polygon archives."""
 
 import json
+from functools import partial
 import os
 from pathlib import Path
 import re
@@ -14,7 +15,7 @@ from . import clean_sigmets, clean_taf
 
 
 IEM = "https://mesonet.agron.iastate.edu/cgi-bin/"
-TAF_URL = IEM + "afos/retrieve.py"
+AFOS_URL = IEM + "afos/retrieve.py"
 SIGMET_URL = IEM + "request/gis/sigmets.py"
 
 
@@ -67,11 +68,22 @@ def download(root: Path, start, end, stations: list[str], *, taf: dict, sigmets:
             params = {"pil": ",".join("TAF" + site[1:] for site in batch), "fmt": "zip",
                       "sdate": lower, "edate": upper, "limit": 9999}
             path, checksum = acquire(project_path(root, taf["bronze_directory"]), f"{period}-{digest}.zip",
-                                     TAF_URL + "?" + urlencode(params), clean_taf.read_archive)
+                                     AFOS_URL + "?" + urlencode(params), clean_taf.read_archive)
             taf_outputs[path] = checksum
         params = {"sts": lower, "ets": upper, "format": "kml"}
         path, checksum = acquire(project_path(root, sigmets["bronze_directory"]), f"{period}.kml",
-                                 SIGMET_URL + "?" + urlencode(params), clean_sigmets.read_archive)
+                                 SIGMET_URL + "?" + urlencode(params),
+                                 partial(clean_sigmets.read_archive, validate_duration=False))
+        sigmet_outputs[path] = checksum
+        # Include the next bulletin for advisories issued just before the coverage ends.
+        bulletin_end = following + timedelta(days=1) if following == end else following
+        params = {"pil": "SIGE,SIGC,SIGW", "fmt": "zip", "sdate": lower,
+                  "edate": bulletin_end.isoformat() + "T00:00Z", "limit": 9999}
+        path, checksum = acquire(
+            project_path(root, sigmets["bronze_directory"]),
+            f"{cursor:%Y%m%d}-{bulletin_end:%Y%m%d}-bulletins.zip",
+            AFOS_URL + "?" + urlencode(params), clean_sigmets.read_bulletins,
+        )
         sigmet_outputs[path] = checksum
         cursor = following
     return taf_outputs, sigmet_outputs

@@ -1,6 +1,7 @@
 """Test terminal forecast causality and convective corridor matching."""
 
 from datetime import date, datetime, timezone
+from zipfile import ZipFile
 
 import pytest
 from pyspark.sql import functions as F
@@ -50,6 +51,39 @@ def test_sigmet_geometry_is_not_an_unrelated_corridor():
     boxes = features.buffered_route((41.97, -87.91), (40.64, -73.78))
     assert min(box[1] for box in boxes) > 35
     assert max(box[2] for box in boxes) > -73.78
+
+
+@pytest.mark.unit
+def test_sigmet_duration_requires_verified_regional_successor(tmp_path):
+    kml = tmp_path / "sigmets.kml"
+    archive = tmp_path / "bulletins.zip"
+    with ZipFile(archive, "w") as z:
+        z.writestr("SIGW  _202404261355.txt", "WSUS33 KKCI 261355\nCONVECTIVE SIGMET...NONE\n")
+        z.writestr("SIGW  _202404261325.txt", "WSUS33 KKCI 261325\nCONVECTIVE SIGMET 15W\n")
+    scheduled = clean_sigmets.stamp("2024-04-26T13:55:00Z")
+    assert clean_sigmets.read_bulletins(str(archive)) == [("W", scheduled)]
+
+    def write_advisory(expire):
+        kml.write_text(f"""<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><ExtendedData><SchemaData>
+          <SimpleData name="TYPE">C</SimpleData><SimpleData name="LABEL">14W</SimpleData>
+          <SimpleData name="PROD_ID">fixture</SimpleData>
+          <SimpleData name="ISSUE">2024-04-26T13:01:00Z</SimpleData>
+          <SimpleData name="EXPIRE">2024-04-26T{expire}:00Z</SimpleData>
+          </SchemaData></ExtendedData><Polygon><outerBoundaryIs><LinearRing>
+          <coordinates>-118,36 -117,35 -116,36 -118,36</coordinates>
+          </LinearRing></outerBoundaryIs></Polygon></Placemark></kml>""", encoding="utf-8")
+
+    write_advisory("15:55")
+    assert clean_sigmets.read_archive(str(kml), {"W": [scheduled]})[0][2] == scheduled - 1
+    with pytest.raises(ValueError, match="without a verified successor"):
+        clean_sigmets.read_archive(str(kml), {"E": [scheduled]})
+    with pytest.raises(ValueError, match="without a verified successor"):
+        clean_sigmets.read_archive(str(kml), {"W": [scheduled + 7200]})
+    write_advisory("15:01")
+    assert clean_sigmets.read_archive(str(kml))[0][2] == clean_sigmets.stamp("2024-04-26T15:01:00Z")
+    write_advisory("13:01")
+    with pytest.raises(ValueError, match="Invalid active interval"):
+        clean_sigmets.read_archive(str(kml), {"W": [scheduled]})
 
 
 def test_enrichment_preserves_cohort_and_filters_issue_expiry_and_corridor(spark):

@@ -2,6 +2,7 @@
 
 import json
 from datetime import date, timedelta
+from functools import partial
 from pathlib import Path
 import re
 
@@ -101,9 +102,21 @@ def prepare(spark: SparkSession, root: Path, config: dict) -> dict:
                         "schema": cleaner.SCHEMA, "writer": logic_hash(build)}
 
             def build(directory):
-                raw = spark.sparkContext.parallelize([str(path) for path in files], len(files))
+                paths = list(files)
+                read_archive = cleaner.read_archive
+                if kind == "sigmets":
+                    bulletins = {region: set() for region in "ECW"}
+                    for path in files:
+                        if path.suffix == ".zip":
+                            for region, issued in clean_sigmets.read_bulletins(str(path)):
+                                bulletins[region].add(issued)
+                    paths = [path for path in files if path.suffix == ".kml"]
+                    read_archive = partial(read_archive, bulletins={
+                        region: sorted(times) for region, times in bulletins.items()
+                    })
+                raw = spark.sparkContext.parallelize([str(path) for path in paths], len(paths))
                 table = directory / "table"
-                segments = spark.createDataFrame(raw.flatMap(cleaner.read_archive), cleaner.SCHEMA)
+                segments = spark.createDataFrame(raw.flatMap(read_archive), cleaner.SCHEMA)
                 if kind == "taf":
                     # AFOS product IDs can refer to multiple ICAO airports.
                     segments = segments.where(F.col("station").isin(stations))
