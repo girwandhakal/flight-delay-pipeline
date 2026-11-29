@@ -354,7 +354,7 @@ def plot_systems_scaling(benchmark: dict[str, Any] | None, output_dir: Path) -> 
 def generate_all_figures(results_dir: Path, output_dir: Path | None = None) -> list[Path]:
     """Generate all available publication figures and return paths of written PNGs."""
     _apply_style()
-    figures_dir = output_dir or (results_dir / "figures")
+    figures_dir = output_dir or (results_dir / "figures" / "report_figures")
     results = _load_json(results_dir / "results.json")
     benchmark = _load_json(results_dir / "benchmark_results.json")
 
@@ -387,7 +387,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments for standalone figure generation."""
     parser = argparse.ArgumentParser(description="Generate publication-ready figures from results/.")
     parser.add_argument("--results-dir", type=Path, default=PROJECT_ROOT / "results", help="Directory containing results JSON/CSV files.")
-    parser.add_argument("--output-dir", type=Path, default=None, help="Output directory for PNG figures (defaults to <results-dir>/figures).")
+    parser.add_argument("--output-dir", type=Path, default=None,
+                        help="Output directory for PNG figures (defaults to <results-dir>/figures/report_figures).")
     return parser.parse_args(argv)
 
 

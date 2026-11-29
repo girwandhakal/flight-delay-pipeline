@@ -6,6 +6,22 @@ import pytest
 from pyspark.sql import functions as F
 
 from scripts.enroute_weather import build_features as features, clean_sigmets, clean_taf
+from scripts.enroute_weather.run import map_taf_destinations
+
+
+@pytest.mark.unit
+def test_taf_destination_mapping_includes_later_codes_and_retains_unmapped_airports():
+    airports = {
+        "AAA": [
+            {"icao": "KOLD", "valid_from": "2020-01-01", "valid_to": "2024-01-01"},
+            {"icao": "KAAA", "valid_from": "2024-01-01", "valid_to": "2025-01-01"},
+            {"icao": "KNEW", "valid_from": "2025-01-01", "valid_to": "2026-01-01"},
+        ],
+        "CCC": [{"icao": r"\N", "valid_from": "2024-01-01", "valid_to": "2026-01-01"}],
+    }
+    assert map_taf_destinations(["AAA", "BBB", "CCC"], airports, "2024-01-01", "2025-01-01") == {
+        "AAA": ["KAAA", "KNEW"], "BBB": [], "CCC": [],
+    }
 
 
 @pytest.mark.unit

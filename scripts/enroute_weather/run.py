@@ -3,10 +3,12 @@
 import json
 from datetime import date, timedelta
 from pathlib import Path
+import re
 
 from pyspark import StorageLevel
 from pyspark.sql import SparkSession, functions as F
 
+from scripts.bts.cache import silver_inputs as bts_silver_inputs
 from scripts.common.config import project_path, weather_reference_path
 from scripts.common.context import PipelineContext
 from scripts.common.io import sha256, write_json
@@ -16,7 +18,7 @@ from scripts.common.stage_cache import consumed, logic_hash, resolve_stage
 from scripts.common.time_utils import local_cutoff
 
 from . import clean_sigmets, clean_taf
-from .build_features import IDENTITY, attach_schedule, effective_airport, enrich
+from .build_features import IDENTITY, attach_schedule, enrich
 from .download import download
 
 
@@ -39,7 +41,19 @@ def validate_cohort(original, enriched, *, context):
         raise ValueError(f"{context} enrichment changed the cohort.")
 
 
-def prepare(spark: SparkSession, root: Path, config: dict, weather_gold: Path) -> dict:
+def map_taf_destinations(destinations, airports, first, last):
+    """Find ICAO codes effective during the study and retain unmapped BTS destinations."""
+    airport_codes = {}
+    for code in sorted(destinations):
+        airport_codes[code] = sorted({
+            row["icao"] for row in airports.get(code, [])
+            if row["valid_from"] <= last and row["valid_to"] > first
+            and re.fullmatch(r"[A-Z][A-Z0-9]{3}", row.get("icao") or "")
+        })
+    return airport_codes
+
+
+def prepare(spark: SparkSession, root: Path, config: dict) -> dict:
     """Download configured UTC coverage and materialize typed deduplicated Silver tables."""
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     cfg = config["datasets"]
@@ -48,25 +62,27 @@ def prepare(spark: SparkSession, root: Path, config: dict, weather_gold: Path) -
     airports = load_airports(references)
     first = date.fromisoformat(config["splits"]["train"]["start_date"])
     last = date.fromisoformat(config["splits"]["test"]["end_date"])
-    limit = cfg["taf"]["station_limit"]
-    if not isinstance(limit, int) or not 1 <= limit <= 50:
-        raise ValueError("datasets.taf.station_limit must be between 1 and 50.")
+    bts_files = bts_silver_inputs(root, config)["bronze"]
 
     def select(directory):
-        training = spark.read.parquet(str(weather_gold / "train"))
-        counts = training.groupBy("Dest").count().orderBy(F.desc("count"), "Dest").collect()
-        selected = [(site, row["count"]) for row in counts[:limit]
-                    if (site := effective_airport(airports, row.Dest, first).get("icao"))]
+        paths = [entry["path"] for entry in bts_files]
+        raw = spark.read.csv(paths, header=True)
+        destinations = (raw.select(F.upper(F.trim("Dest")).alias("Dest"))
+                        .where(F.col("Dest") != "").distinct().collect())
+        airport_codes = map_taf_destinations(
+            (row.Dest for row in destinations), airports, first.isoformat(), last.isoformat()
+        )
         write_json(directory / "stations.json", {
-            "stations": sorted({site for site, _ in selected}),
-            "share": sum(count for _, count in selected) / sum(row["count"] for row in counts),
+            "stations": sorted({site for codes in airport_codes.values() for site in codes}),
+            "airport_codes": airport_codes,
         })
-        return {"destination_train": str(weather_gold / "train")}
+        return {"bts_csvs": paths}
 
     def selection_inputs():
-        return {"destination": consumed(weather_gold, ("train",)), "limit": limit, "date": first.isoformat(),
+        return {"bts_csvs": bts_files,
+                "coverage": [first.isoformat(), last.isoformat()],
                 "reference": airport_digest,
-                "logic": logic_hash(select, effective_airport, load_airports)}
+                "logic": logic_hash(select, map_taf_destinations, load_airports)}
 
     selection = resolve_stage(root / "data/silver/taf_stations", selection_inputs, (), ("stations.json",), select)
     selected = json.loads((selection / "stations.json").read_text())
@@ -87,15 +103,24 @@ def prepare(spark: SparkSession, root: Path, config: dict, weather_gold: Path) -
             def build(directory):
                 raw = spark.sparkContext.parallelize([str(path) for path in files], len(files))
                 table = directory / "table"
-                spark.createDataFrame(raw.flatMap(cleaner.read_archive), cleaner.SCHEMA).distinct().write.parquet(str(table))
+                segments = spark.createDataFrame(raw.flatMap(cleaner.read_archive), cleaner.SCHEMA)
+                if kind == "taf":
+                    # AFOS product IDs can refer to multiple ICAO airports.
+                    segments = segments.where(F.col("station").isin(stations))
+                segments.distinct().write.parquet(str(table))
                 if kind == "taf" and not spark.read.parquet(str(table)).take(1):
-                    raise ValueError("No usable TAFs were found for the configured training destinations.")
+                    raise ValueError("No usable TAFs were found for the configured BTS destinations.")
 
             tables[kind] = resolve_stage(project_path(root, cfg[kind]["silver_directory"]), silver_inputs,
                                          ("table",), (), build) / "table"
+    observed = {row.station for row in spark.read.parquet(str(tables["taf"])).select("station").distinct().collect()}
     return {
         "airports": airports, "stations": stations, "inputs": inputs, "tables": tables,
-        "selected_training_destination_share": selected["share"], "reference": references / "airports.csv",
+        "taf_destination_coverage": {
+            "airport_codes": selected["airport_codes"],
+            "stations_with_forecasts": sorted(observed),
+        },
+        "reference": references / "airports.csv",
     }
 
 
@@ -149,7 +174,7 @@ def run(ctx: PipelineContext) -> None:
     with pipeline_stage(5, 6, "En-Route Weather (TAF & SIGMET)", timings=ctx.timings):
         weather_gold = ctx.destination_gold_dir or ctx.gold_dir
         rotation_gold = ctx.rotation_gold_dir or ctx.gold_dir
-        aviation = prepare(ctx.spark, ctx.root, ctx.config, weather_gold)
+        aviation = prepare(ctx.spark, ctx.root, ctx.config)
         gold, aviation_coverage = prepare_gold(ctx.spark, ctx.root, rotation_gold, weather_gold, aviation)
         ctx.gold_dir = gold
         ctx.coverage["enroute"] = aviation_coverage
@@ -157,4 +182,4 @@ def run(ctx: PipelineContext) -> None:
             {path.relative_to(ctx.root).as_posix(): digest for path, digest in aviation["inputs"].items()}
         )
         ctx.sources["taf_stations"] = aviation["stations"]
-        ctx.sources["selected_training_destination_share"] = aviation["selected_training_destination_share"]
+        ctx.sources["taf_destination_coverage"] = aviation["taf_destination_coverage"]

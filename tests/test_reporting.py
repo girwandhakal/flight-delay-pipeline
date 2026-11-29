@@ -155,6 +155,7 @@ def test_generate_all_figures_creates_pngs(tmp_path):
     written = figures.generate_all_figures(results_dir)
     assert len(written) == 5
     for path in written:
+        assert path.parent == results_dir / "figures" / "report_figures"
         assert path.is_file()
         assert path.stat().st_size > 0
 
@@ -180,5 +181,5 @@ def test_pipeline_reporting_only_skips_spark(tmp_path, monkeypatch):
     )
 
     assert pipeline.main(["--reporting-only"]) == 0
-    assert len(list((tmp_path / "results" / "figures").glob("*.png"))) == 5
+    assert len(list((tmp_path / "results" / "figures" / "report_figures").glob("*.png"))) == 5
     spark_mock.assert_not_called()

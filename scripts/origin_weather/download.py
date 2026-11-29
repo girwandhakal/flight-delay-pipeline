@@ -77,10 +77,15 @@ def prepare_references(
         airports = list(csv.reader(stream))
     with (directory / "isd_history.csv").open(encoding="utf-8", newline="") as stream:
         history = list(csv.DictReader(stream))
-    # NOAA froze isd-history.csv on 2025-08-27; cap END check there while LCDv2 continues.
+    # NOAA froze isd-history.csv in late Aug 2025 (US airports end 20250825-20250827, a few non-airports 20250828).
     max_history_end = max((row["END"] for row in history if row.get("END")), default="")
+    freeze_floor = (
+        (datetime.strptime(max_history_end, "%Y%m%d").date() - timedelta(days=7)).strftime("%Y%m%d")
+        if max_history_end
+        else ""
+    )
     required_end = (
-        min(end_date.replace("-", ""), max_history_end)
+        min(end_date.replace("-", ""), freeze_floor)
         if max_history_end
         else end_date.replace("-", "")
     )

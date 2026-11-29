@@ -458,7 +458,8 @@ class WeatherSparkTests(unittest.TestCase):
             )
             isd_csv = (
                 "USAF,WBAN,STATION NAME,CTRY,STATE,ICAO,LAT,LON,ELEV(M),BEGIN,END\n"
-                "725170,14737,ALLENTOWN,US,PA,KABE,40.652,-75.441,118.9,19950101,20250827\n"
+                "725170,14737,ALLENTOWN,US,PA,KABE,40.652,-75.441,118.9,19950101,20250825\n"
+                "999999,03047,NON AIRPORT,US,AK,,60.000,-150.000,10.0,20000101,20250828\n"
                 "723000,99998,OLD STATION,US,NC,KXYZ,35.000,-80.000,100.0,19950101,20200101\n"
             )
             lcd_txt = (
@@ -483,7 +484,7 @@ class WeatherSparkTests(unittest.TestCase):
             _, mappings = features.load_references(ref_dir)
             self.assertEqual([(m["Origin"], m["station_id"]) for m in mappings], [("ABE", "USW00014737")])
             sources = json.loads((ref_dir / "sources.json").read_text(encoding="utf-8"))
-            self.assertEqual(sources["isd_history_max_end"], "20250827")
+            self.assertEqual(sources["isd_history_max_end"], "20250828")
 
 if __name__ == "__main__":
     unittest.main()
