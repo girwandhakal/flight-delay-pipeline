@@ -15,7 +15,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import seaborn as sns  # noqa: E402
-from scripts.figures.presentation import pipeline as build_workflow  # noqa: E402
+from matplotlib.patches import Rectangle  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -95,6 +95,38 @@ def _parse_worker_count(worker_spec: str) -> str:
     """Extract numeric worker count from strings like 'local[4]'."""
     match = re.search(r"\[(\d+)\]", worker_spec)
     return match.group(1) if match else worker_spec
+
+
+def build_workflow() -> plt.Figure:
+    stages = [
+        ("Bronze", "Collect flight and\nweather data"),
+        ("Silver", "Clean and\nvalidate records"),
+        ("Gold", "Build features and\nsplit by date"),
+        ("Modeling", "Train models and select\ndecision thresholds"),
+        ("Evaluation", "Score the test set and\ncompare performance"),
+    ]
+    fig, ax = plt.subplots(figsize=(12, 1.44))
+    fig.subplots_adjust(left=0, right=1, bottom=0, top=1)
+    ax.set(xlim=(0, 26), ylim=(0, 3.13))
+    ax.set_axis_off()
+    box_width, box_height = 4.40, 2.45
+    gap, margin = 0.83, 0.34
+    center_y = margin + box_height / 2
+    font = ["Times New Roman", "DejaVu Serif"]
+    for index, (title, detail) in enumerate(stages):
+        x = margin + index * (box_width + gap)
+        ax.add_patch(Rectangle((x, margin), box_width, box_height,
+                               facecolor="white", edgecolor="black", linewidth=1))
+        ax.text(x + box_width / 2, 2.06, title, ha="center", va="center",
+                fontfamily=font, fontsize=17, weight="bold", color="black")
+        ax.text(x + box_width / 2, 1.08, detail, ha="center", va="center",
+                fontfamily=font, fontsize=12, linespacing=1.2, color="black")
+        if index < len(stages) - 1:
+            edge = x + box_width
+            ax.annotate("", xy=(edge + gap - 0.11, center_y), xytext=(edge + 0.11, center_y),
+                        arrowprops={"arrowstyle": "-|>", "color": "black", "lw": 1.2,
+                                    "shrinkA": 0, "shrinkB": 0})
+    return fig
 
 
 def plot_model_comparison(results: dict[str, Any] | None, output_dir: Path) -> Path | None:
