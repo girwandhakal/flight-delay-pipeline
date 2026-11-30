@@ -330,7 +330,7 @@ def plot_temporal_hour_slice(results: dict[str, Any] | None, output_dir: Path) -
     lines1, labels1 = ax1.get_legend_handles_labels()
     lines2, labels2 = ax2.get_legend_handles_labels()
     ax2.legend(lines1 + lines2, labels1 + labels2, loc="upper left", frameon=True)
-    return _save_fig(fig, output_dir / "figure-3-departure-hour.png")
+    return _save_fig(fig, output_dir / "figure-7-departure-hour.png")
 
 
 def plot_systems_scaling(benchmark: dict[str, Any] | None, output_dir: Path) -> Path | None:
@@ -411,7 +411,7 @@ def plot_test_confusion_matrix(results: dict[str, Any] | None, output_dir: Path)
     if threshold is not None:
         title += f"\nDecision threshold = {threshold:g}"
     ax.set_title(title, pad=12)
-    return _save_fig(fig, output_dir / "test-set-confusion-matrix.png")
+    return _save_fig(fig, output_dir / "figure-3-test-confusion-matrix.png")
 
 
 def generate_all_figures(results_dir: Path, output_dir: Path | None = None) -> list[Path]:
@@ -428,11 +428,11 @@ def generate_all_figures(results_dir: Path, output_dir: Path | None = None) -> l
     generators = {
         "figure-1-workflow.png": lambda: _save_fig(build_workflow(), figures_dir / "figure-1-workflow.png"),
         "figure-2-model-performance.png": lambda: plot_model_comparison(results, figures_dir),
-        "figure-3-departure-hour.png": lambda: plot_temporal_hour_slice(results, figures_dir),
+        "figure-7-departure-hour.png": lambda: plot_temporal_hour_slice(results, figures_dir),
         "figure-4-local-spark-scaling.png": lambda: plot_systems_scaling(benchmark, figures_dir),
         "figure-5-ablation.png": lambda: plot_ablation_progression(results, figures_dir),
         "figure-6-feature-importance.png": lambda: plot_feature_importance(results_dir, figures_dir) if matching_importance else None,
-        "test-set-confusion-matrix.png": lambda: plot_test_confusion_matrix(results, figures_dir),
+        "figure-3-test-confusion-matrix.png": lambda: plot_test_confusion_matrix(results, figures_dir),
     }
     obsolete = {
         "fig1_model_comparison.png",
@@ -441,6 +441,8 @@ def generate_all_figures(results_dir: Path, output_dir: Path | None = None) -> l
         "fig4_temporal_hour_slice.png",
         "fig5_systems_scaling.png",
         "fig6_test_confusion_matrix.png",
+        "figure-3-departure-hour.png",
+        "test-set-confusion-matrix.png",
     }
 
     written: list[Path] = []

@@ -160,11 +160,11 @@ def test_generate_all_figures_creates_pngs(tmp_path):
     assert [path.name for path in written] == [
         "figure-1-workflow.png",
         "figure-2-model-performance.png",
-        "figure-3-departure-hour.png",
+        "figure-7-departure-hour.png",
         "figure-4-local-spark-scaling.png",
         "figure-5-ablation.png",
         "figure-6-feature-importance.png",
-        "test-set-confusion-matrix.png",
+        "figure-3-test-confusion-matrix.png",
     ]
     for path in written:
         assert path.parent == results_dir / "figures" / "report_figures"
@@ -193,7 +193,10 @@ def test_reporting_skips_artifacts_from_another_model_run(tmp_path):
     (results_dir / "feature_importance.json").write_text('{"run_id": "previous"}', encoding="utf-8")
     report_dir = results_dir / "figures" / "report_figures"
     report_dir.mkdir(parents=True)
-    obsolete = ["figure-5-ablation.png", "figure-6-feature-importance.png", "fig1_model_comparison.png"]
+    obsolete = [
+        "figure-5-ablation.png", "figure-6-feature-importance.png",
+        "fig1_model_comparison.png", "figure-3-departure-hour.png", "test-set-confusion-matrix.png",
+    ]
     for name in obsolete + ["slide04_pyspark_pipeline.png"]:
         (report_dir / name).touch()
 
@@ -219,6 +222,6 @@ def test_pipeline_reporting_only_skips_spark(tmp_path, monkeypatch):
 
     assert pipeline.main(["--reporting-only"]) == 0
     report_dir = tmp_path / "results" / "figures" / "report_figures"
-    assert len(list(report_dir.glob("figure-*.png"))) == 6
-    assert (report_dir / "test-set-confusion-matrix.png").is_file()
+    assert len(list(report_dir.glob("figure-*.png"))) == 7
+    assert (report_dir / "figure-3-test-confusion-matrix.png").is_file()
     spark_mock.assert_not_called()
