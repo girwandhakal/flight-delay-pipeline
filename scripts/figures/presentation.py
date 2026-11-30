@@ -10,7 +10,7 @@ from scripts.figures.notebook_data import notebook_table
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.patches import FancyBboxPatch  # noqa: E402
+from matplotlib.patches import Rectangle  # noqa: E402
 from matplotlib.ticker import PercentFormatter  # noqa: E402
 
 
@@ -46,25 +46,33 @@ def airport_delays():
 
 def pipeline():
     stages = [
-        ("Bronze", "Download raw flight\nrecords, airport\nweather observations,\nforecasts, and\nadvisories."),
-        ("Silver", "Remove duplicate\nrecords, validate\ntimestamps, and flag\ninvalid weather\nreadings."),
-        ("Gold", "Build schedule, weather,\nand aircraft rotation\nfeatures using data\navailable by scheduled\ndeparture.\n\nSplit flights by date."),
-        ("Modeling", "Train four classifiers.\n\nUse validation flights\nto choose each model’s\nalert threshold."),
-        ("Evaluation", "Score later flights with\nthe saved models and\nthresholds.\n\nCompare test\nperformance and\nmeasure what each\nfeature group adds."),
+        ("Bronze", "Collect flight and\nweather data"),
+        ("Silver", "Clean and\nvalidate records"),
+        ("Gold", "Build features and\nsplit by date"),
+        ("Modeling", "Train models and select\ndecision thresholds"),
+        ("Evaluation", "Score the test set and\ncompare performance"),
     ]
-    fig, ax = plt.subplots(figsize=(16, 5.2))
-    fig.subplots_adjust(left=0.01, right=0.99, bottom=0.02, top=0.98)
+    fig, ax = plt.subplots(figsize=(12, 1.44))
+    fig.subplots_adjust(left=0, right=1, bottom=0, top=1)
+    ax.set(xlim=(0, 26), ylim=(0, 3.13))
     ax.set_axis_off()
+    box_width, box_height = 4.40, 2.45
+    gap, margin = 0.83, 0.34
+    center_y = margin + box_height / 2
+    font = ["Times New Roman", "DejaVu Serif"]
     for index, (title, detail) in enumerate(stages):
-        x = 0.005 + index * 0.20
-        ax.add_patch(FancyBboxPatch((x, 0.07), 0.185, 0.86, boxstyle="round,pad=0.003,rounding_size=0.012",
-                                    facecolor=LIGHT if title == "Gold" else "#edf2f6",
-                                    edgecolor="none"))
-        ax.text(x + 0.012, 0.86, title, va="top", color=INK, fontsize=25, weight="bold")
-        ax.text(x + 0.012, 0.68, detail, va="top", color=MUTED, fontsize=15, linespacing=1.30)
-    for x in (0.19, 0.39, 0.59, 0.79):
-        ax.annotate("", xy=(x + 0.016, 0.50), xytext=(x, 0.50),
-                    arrowprops={"arrowstyle": "->", "color": ACCENT, "lw": 2})
+        x = margin + index * (box_width + gap)
+        ax.add_patch(Rectangle((x, margin), box_width, box_height,
+                               facecolor="white", edgecolor="black", linewidth=1))
+        ax.text(x + box_width / 2, 2.06, title, ha="center", va="center",
+                fontfamily=font, fontsize=17, weight="bold", color="black")
+        ax.text(x + box_width / 2, 1.08, detail, ha="center", va="center",
+                fontfamily=font, fontsize=12, linespacing=1.2, color="black")
+        if index < len(stages) - 1:
+            edge = x + box_width
+            ax.annotate("", xy=(edge + gap - 0.11, center_y), xytext=(edge + 0.11, center_y),
+                        arrowprops={"arrowstyle": "-|>", "color": "black", "lw": 1.2,
+                                    "shrinkA": 0, "shrinkB": 0})
     return fig
 
 
