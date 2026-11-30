@@ -14,6 +14,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+import seaborn as sns  # noqa: E402
+from scripts.figures.presentation import pipeline as build_workflow  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -32,10 +34,10 @@ ABLATION_LABELS = {
 }
 
 GROUP_LABELS = {
-    "bts_schedule": "BTS & Schedule",
+    "bts_schedule": "BTS",
     "surface_weather": "Surface Weather",
-    "aircraft_rotation_slack": "Rotation & Slack",
-    "enroute_weather": "En-Route Weather",
+    "aircraft_rotation_slack": "Rotation",
+    "enroute_weather": "Forecast and Advisories",
 }
 
 
@@ -153,14 +155,18 @@ def plot_model_comparison(results: dict[str, Any] | None, output_dir: Path) -> P
         ax.legend(loc="upper right", frameon=True, fontsize=8)
 
     fig.suptitle("Model Performance", fontsize=13, fontweight="bold", y=1.03)
-    return _save_fig(fig, output_dir / "fig1_model_comparison.png")
+    return _save_fig(fig, output_dir / "figure-2-model-performance.png")
 
 
 def plot_ablation_progression(results: dict[str, Any] | None, output_dir: Path) -> Path | None:
     """Plot controlled RQ2 feature-group ablation progression (PR-AUC, ROC-AUC, F1)."""
     if not results:
         return None
-    groups = results.get("ablation", {}).get("feature_groups", {})
+    ablation = results.get("ablation", {})
+    run_id = results.get("flight_delay", {}).get("run_id")
+    if run_id and ablation.get("run_id") != run_id:
+        return None
+    groups = ablation.get("feature_groups", {})
     ordered = [g for g in ABLATION_LABELS if g in groups]
     if not ordered:
         return None
@@ -197,7 +203,7 @@ def plot_ablation_progression(results: dict[str, Any] | None, output_dir: Path) 
     ax.set_ylabel("Score")
     ax.set_title("Feature Ablation")
     ax.legend(loc="lower right", frameon=True)
-    return _save_fig(fig, output_dir / "fig2_ablation_progression.png")
+    return _save_fig(fig, output_dir / "figure-5-ablation.png")
 
 
 def plot_feature_importance(results_dir: Path, output_dir: Path) -> Path | None:
@@ -251,7 +257,7 @@ def plot_feature_importance(results_dir: Path, output_dir: Path) -> Path | None:
     ax2.set_xlabel("Gini Importance")
     ax2.set_title("Top 10 Random Forest Features")
 
-    return _save_fig(fig, output_dir / "fig3_feature_importance.png")
+    return _save_fig(fig, output_dir / "figure-6-feature-importance.png")
 
 
 def plot_temporal_hour_slice(results: dict[str, Any] | None, output_dir: Path) -> Path | None:
@@ -292,8 +298,7 @@ def plot_temporal_hour_slice(results: dict[str, Any] | None, output_dir: Path) -
     lines1, labels1 = ax1.get_legend_handles_labels()
     lines2, labels2 = ax2.get_legend_handles_labels()
     ax2.legend(lines1 + lines2, labels1 + labels2, loc="upper left", frameon=True)
-    ax1.set_title("Test Performance by Departure Hour")
-    return _save_fig(fig, output_dir / "fig4_temporal_hour_slice.png")
+    return _save_fig(fig, output_dir / "figure-3-departure-hour.png")
 
 
 def plot_systems_scaling(benchmark: dict[str, Any] | None, output_dir: Path) -> Path | None:
@@ -348,7 +353,33 @@ def plot_systems_scaling(benchmark: dict[str, Any] | None, output_dir: Path) -> 
     ax2.set_ylabel("Wall Time, s")
     ax2.set_ylim(0, max(w_wall) * 1.22)
     ax2.set_title("Workers Speed Up")
-    return _save_fig(fig, output_dir / "fig5_systems_scaling.png")
+    return _save_fig(fig, output_dir / "figure-4-local-spark-scaling.png")
+
+
+def plot_test_confusion_matrix(results: dict[str, Any] | None, output_dir: Path) -> Path | None:
+    """Plot saved test counts for logistic regression at its selected threshold."""
+    test = (results or {}).get("flight_delay", {}).get("test", {})
+    model = test.get("models", {}).get("logistic_regression", {})
+    counts = model.get("metrics_at_selected_threshold", {}).get("confusion_matrix", {})
+    if not {"tn", "fp", "fn", "tp"} <= counts.keys():
+        return None
+
+    # Rows are actual outcomes and columns are predictions, with the negative class first.
+    matrix = [[counts["tn"], counts["fp"]], [counts["fn"], counts["tp"]]]
+    labels = ["Under 15 min late", "15+ min late"]
+    fig, ax = plt.subplots(figsize=(5.5, 4.2))
+    ax.grid(False)
+    sns.heatmap(matrix, annot=True, fmt=",d", cmap="Greys", cbar=False,
+                linewidths=0.8, linecolor="#777777", annot_kws={"size": 14},
+                xticklabels=labels, yticklabels=labels, ax=ax)
+    ax.tick_params(axis="y", labelrotation=0)
+    ax.set(xlabel="Predicted outcome", ylabel="Actual outcome")
+    title = "Logistic regression on the test set"
+    threshold = model.get("selected_threshold")
+    if threshold is not None:
+        title += f"\nDecision threshold = {threshold:g}"
+    ax.set_title(title, pad=12)
+    return _save_fig(fig, output_dir / "test-set-confusion-matrix.png")
 
 
 def generate_all_figures(results_dir: Path, output_dir: Path | None = None) -> list[Path]:
@@ -357,23 +388,42 @@ def generate_all_figures(results_dir: Path, output_dir: Path | None = None) -> l
     figures_dir = output_dir or (results_dir / "figures" / "report_figures")
     results = _load_json(results_dir / "results.json")
     benchmark = _load_json(results_dir / "benchmark_results.json")
+    run_id = (results or {}).get("flight_delay", {}).get("run_id")
+    importance = _load_json(results_dir / "feature_importance.json") or {}
+    # The JSON summary identifies which run produced the importance CSVs.
+    matching_importance = not run_id or importance.get("run_id") == run_id
 
-    generators = [
-        ("Model comparison", lambda: plot_model_comparison(results, figures_dir)),
-        ("Ablation progression", lambda: plot_ablation_progression(results, figures_dir)),
-        ("Feature importance", lambda: plot_feature_importance(results_dir, figures_dir)),
-        ("Temporal hour slice", lambda: plot_temporal_hour_slice(results, figures_dir)),
-        ("Systems scaling", lambda: plot_systems_scaling(benchmark, figures_dir)),
-    ]
+    generators = {
+        "figure-1-workflow.png": lambda: _save_fig(build_workflow(), figures_dir / "figure-1-workflow.png"),
+        "figure-2-model-performance.png": lambda: plot_model_comparison(results, figures_dir),
+        "figure-3-departure-hour.png": lambda: plot_temporal_hour_slice(results, figures_dir),
+        "figure-4-local-spark-scaling.png": lambda: plot_systems_scaling(benchmark, figures_dir),
+        "figure-5-ablation.png": lambda: plot_ablation_progression(results, figures_dir),
+        "figure-6-feature-importance.png": lambda: plot_feature_importance(results_dir, figures_dir) if matching_importance else None,
+        "test-set-confusion-matrix.png": lambda: plot_test_confusion_matrix(results, figures_dir),
+    }
+    obsolete = {
+        "fig1_model_comparison.png",
+        "fig2_ablation_progression.png",
+        "fig3_feature_importance.png",
+        "fig4_temporal_hour_slice.png",
+        "fig5_systems_scaling.png",
+        "fig6_test_confusion_matrix.png",
+    }
 
     written: list[Path] = []
-    for name, fn in generators:
+    for name, fn in generators.items():
         out = fn()
         if out is not None:
             print(f"    [reporting] Wrote {out}", flush=True)
             written.append(out)
         else:
-            print(f"    [reporting] Skipped {name} (missing source data).", flush=True)
+            obsolete.add(name)
+            print(f"    [reporting] Skipped {name} (no matching source data).", flush=True)
+
+    # Remove old names and skipped outputs only after all plots have finished.
+    for name in sorted(obsolete):
+        (figures_dir / name).unlink(missing_ok=True)
     return written
 
 

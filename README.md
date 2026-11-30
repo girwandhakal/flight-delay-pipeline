@@ -99,10 +99,17 @@ Set the airport reference bundles in `config.json` with `origin_weather.referenc
 | Task | Command | Notes |
 | :--- | :--- | :--- |
 | **Full Pipeline (Prepare, Train, Validate)** | `python pipeline/main.py` | Runs Stages 1–6, saves run to `models/flight_delay/<RUN_ID>/`, updates `results/results.json` |
+| **Report Figures Only** | `python pipeline/main.py --reporting-only` | Regenerates figures from saved results without starting Spark |
 | **Frozen Test Scoring** | `python -m scripts.modeling.evaluate <RUN_ID>` | Scores the completed run on the held-out test split and publishes test metrics |
 | **Fast Unit Tests** | `python -m pytest -m unit` | Pure-Python checks (no Spark JVM) |
 | **Pipeline Smoke Test** | `python -m pytest tests/test_pipeline_smoke.py` | End-to-end synthetic Gold fit and test scoring |
 | **Full Test Suite** | `python -m pytest` | Runs all unit and Spark integration tests |
+
+The pipeline generates report figures as its final stage. Both commands write to
+`results/figures/report_figures/` using the report's figure numbers and filenames.
+Figures that depend on optional results are generated when their saved inputs are
+available. A successful reporting run removes obsolete reporting filenames and
+previous outputs for figures whose inputs are unavailable.
 
 <details>
 <summary>Run individual data stages separately</summary>

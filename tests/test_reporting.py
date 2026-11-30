@@ -37,7 +37,11 @@ def _seed_synthetic_results(results_dir: Path) -> None:
             "test": {
                 "models": {
                     "logistic_regression": {
-                        "metrics_at_selected_threshold": {"pr_auc": 0.66, "roc_auc": 0.82, "f1": 0.59},
+                        "selected_threshold": 0.35,
+                        "metrics_at_selected_threshold": {
+                            "pr_auc": 0.66, "roc_auc": 0.82, "f1": 0.59,
+                            "confusion_matrix": {"tn": 71, "fp": 9, "fn": 8, "tp": 12},
+                        },
                         "reference_baselines": {
                             "always_ontime": {"pr_auc": 0.20},
                             "always_delayed": {"f1": 0.33},
@@ -153,7 +157,15 @@ def test_generate_all_figures_creates_pngs(tmp_path):
     _seed_synthetic_results(results_dir)
 
     written = figures.generate_all_figures(results_dir)
-    assert len(written) == 5
+    assert [path.name for path in written] == [
+        "figure-1-workflow.png",
+        "figure-2-model-performance.png",
+        "figure-3-departure-hour.png",
+        "figure-4-local-spark-scaling.png",
+        "figure-5-ablation.png",
+        "figure-6-feature-importance.png",
+        "test-set-confusion-matrix.png",
+    ]
     for path in written:
         assert path.parent == results_dir / "figures" / "report_figures"
         assert path.is_file()
@@ -166,7 +178,32 @@ def test_generate_all_figures_skips_missing_sources(tmp_path):
     results_dir.mkdir(parents=True)
 
     written = figures.generate_all_figures(results_dir)
-    assert written == []
+    assert [path.name for path in written] == ["figure-1-workflow.png"]
+
+
+@pytest.mark.unit
+def test_reporting_skips_artifacts_from_another_model_run(tmp_path):
+    results_dir = tmp_path / "results"
+    _seed_synthetic_results(results_dir)
+    results_path = results_dir / "results.json"
+    results = json.loads(results_path.read_text(encoding="utf-8"))
+    results["flight_delay"]["run_id"] = "latest"
+    results["ablation"]["run_id"] = "previous"
+    results_path.write_text(json.dumps(results), encoding="utf-8")
+    (results_dir / "feature_importance.json").write_text('{"run_id": "previous"}', encoding="utf-8")
+    report_dir = results_dir / "figures" / "report_figures"
+    report_dir.mkdir(parents=True)
+    obsolete = ["figure-5-ablation.png", "figure-6-feature-importance.png", "fig1_model_comparison.png"]
+    for name in obsolete + ["slide04_pyspark_pipeline.png"]:
+        (report_dir / name).touch()
+
+    names = {path.name for path in figures.generate_all_figures(results_dir)}
+
+    assert "figure-2-model-performance.png" in names
+    assert "figure-5-ablation.png" not in names
+    assert "figure-6-feature-importance.png" not in names
+    assert all(not (report_dir / name).exists() for name in obsolete)
+    assert (report_dir / "slide04_pyspark_pipeline.png").is_file()
 
 
 @pytest.mark.unit
@@ -181,5 +218,7 @@ def test_pipeline_reporting_only_skips_spark(tmp_path, monkeypatch):
     )
 
     assert pipeline.main(["--reporting-only"]) == 0
-    assert len(list((tmp_path / "results" / "figures" / "report_figures").glob("*.png"))) == 5
+    report_dir = tmp_path / "results" / "figures" / "report_figures"
+    assert len(list(report_dir.glob("figure-*.png"))) == 6
+    assert (report_dir / "test-set-confusion-matrix.png").is_file()
     spark_mock.assert_not_called()
