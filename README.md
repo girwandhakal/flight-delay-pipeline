@@ -1,10 +1,5 @@
 # Scalable Flight Delay Prediction Pipeline
 
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Apache Spark](https://img.shields.io/badge/Apache%20Spark-3.5-E25A1C?style=flat-square&logo=apachespark&logoColor=white)](https://spark.apache.org/)
-[![PySpark ML](https://img.shields.io/badge/PySpark-MLlib-blue?style=flat-square)](https://spark.apache.org/mllib/)
-[![Architecture](https://img.shields.io/badge/Architecture-Medallion%20(Bronze%E2%86%92Silver%E2%86%92Gold)-lightgrey?style=flat-square)](#pipeline-flowchart)
-
 An end-to-end **PySpark** machine learning pipeline that predicts whether U.S. domestic flights will arrive at least 15 minutes late (`ArrDel15`) using only information available **at scheduled departure**. It combines Bureau of Transportation Statistics (BTS) flight records, NOAA surface weather, aviation forecasts/advisories (TAF/SIGMET), and aircraft tail-number rotations under strict chronological splitting.
 
 ---
@@ -15,8 +10,6 @@ An end-to-end **PySpark** machine learning pipeline that predicts whether U.S. d
 * **End-to-End Medallion Pipeline:** Ingests, cleans, and joins multi-source data (Bronze $\rightarrow$ Silver $\rightarrow$ Gold) with cryptographic caching and cohort-identity checks.
 * **Machine Learning & Validation:** Fits `LogisticRegression` (unweighted and class-weighted) and `RandomForestClassifier` on training data, then tunes $F_1$ decision thresholds on validation data.
 * **Frozen Test Evaluation & Reporting:** Scores held-out test flights with saved `PipelineModel` artifacts and publishes metrics, subgroup slices, and stage timings to `results/`.
-
-Outbound schedule slack subtracts the historical median actual gate-to-gate time from the scheduled duration. Training uses completed flights from all prior training months and assumes those records are available at the next month boundary. Validation and test share one benchmark from the training period. Taxi-out surge and turnaround shortfall also use historical median baselines.
 
 See the [model feature reference](features.md) for predictor definitions, data sources, units, and examples.
 
@@ -77,10 +70,15 @@ flowchart LR
 ## Requirements & Setup
 
 ### Prerequisites
-* [Miniconda](https://docs.conda.io/en/latest/miniconda.html) or [Anaconda](https://www.anaconda.com/)
+* [Miniconda](https://docs.conda.io/en/latest/miniconda.html) or [Anaconda](https://www.anaconda.com/) (recommended; installs Python 3.11 and OpenJDK 17 automatically)
 * Git
+* **Memory & Disk:** At least 8–16 GB RAM (`scripts/common/spark.py` allocates `6g` Spark driver memory by default; `--benchmark` uses `8g`) and sufficient free disk space for downloaded BTS CSVs, NOAA LCDv2 weather CSVs, IEM TAF/SIGMET archives, `.spark_tmp/`, and Silver/Gold Parquet datasets
+* **Network:** Active internet access on first run to download public BTS, NOAA, and IEM data (pre-built airport/station references for the default date range are already included under `data/reference/weather/`)
+* **Windows:** `curl.exe` on `PATH` (included in Windows 10/11; used for IEM downloads in `scripts/enroute_weather/download.py`). `envs/hadoop/bin/` (`winutils.exe` and `hadoop.dll`) is included in the repository and configured automatically by `scripts/common/spark.py`.
 
 ### Installation
+Run all setup and pipeline commands from the repository root (`flight-delay-pipeline/`):
+
 ```bash
 git clone https://github.com/girwandhakal/flight-delay-pipeline.git
 cd flight-delay-pipeline
@@ -88,31 +86,46 @@ cd flight-delay-pipeline
 conda env create -f envs/environment.yml
 conda activate cs523_project_env
 ```
-*(Windows: `envs/hadoop/bin/` is pre-configured automatically by `scripts/common/spark.py`.)*
+
+To update an existing environment (or install into a non-Conda Python 3.11 environment where **Java 17** and `JAVA_HOME` are already configured):
+```bash
+python -m pip install -r envs/requirements.txt
+```
+
+Verify the environment before running the pipeline:
+```bash
+java -version
+python -m pytest -m unit
+```
 
 ---
 
 ## How to Run
 
-Set the airport reference bundles in `config.json` with `origin_weather.reference_directory` and `destination_weather.reference_directory`. Both weather stages share `datasets.weather.output_directory` for NOAA downloads. Set `datasets.bts.start_month` and `datasets.bts.end_month` to choose the study period. By default, `split_percentages` assigns about 70% of calendar months to training, 15% to validation, and 15% to testing, in that order. The pipeline rounds to whole months and gives each split at least one month. Existing configs with explicit `splits` still use those dates. The pipeline selects date-specific reference bundles and builds missing ones automatically. An existing origin bundle with the exact date scope can be reused.
+The pipeline runs straight out of the box with the default configuration:
+
+```bash
+python pipeline/main.py
+```
+
+This single command automatically downloads any missing datasets, runs Stages 1–6 (cleaning, feature engineering, model training and validation, feature importance, frozen test scoring, and report figure generation), saves the run under `models/flight_delay/<RUN_ID>/`, and writes metrics and figures to `results/`.
+
+### Additional Commands & Tests
 
 | Task | Command | Notes |
 | :--- | :--- | :--- |
-| **Full Pipeline (Prepare, Train, Validate)** | `python pipeline/main.py` | Runs Stages 1–6, saves run to `models/flight_delay/<RUN_ID>/`, updates `results/results.json` |
-| **Report Figures Only** | `python pipeline/main.py --reporting-only` | Regenerates figures from saved results without starting Spark |
-| **Frozen Test Scoring** | `python -m scripts.modeling.evaluate <RUN_ID>` | Scores the completed run on the held-out test split and publishes test metrics |
+| **Full Pipeline + Benchmarks & Ablation** | `python pipeline/main.py --benchmark --ablation` | Also runs Phase 2 Spark scaling benchmarks and Phase 3 feature-group ablation (required to generate Figures 4 and 5) |
+| **Force Retrain** | `python pipeline/main.py --force-retrain` | Bypasses the Phase 1 model cache and retrains models from scratch (combinable with `--benchmark` and `--ablation`) |
+| **Report Figures Only** | `python pipeline/main.py --reporting-only` | Regenerates figures from existing `results/` files without starting Spark (only `figure-1-workflow.png` is produced before a pipeline run) |
+| **Frozen Test Scoring** | `python -m scripts.modeling.evaluate <RUN_ID>` | Re-scores a completed run on the held-out test split and publishes test metrics |
 | **Fast Unit Tests** | `python -m pytest -m unit` | Pure-Python checks (no Spark JVM) |
-| **Pipeline Smoke Test** | `python -m pytest tests/test_pipeline_smoke.py` | End-to-end synthetic Gold fit and test scoring |
+| **Pipeline & Modeling Tests** | `python -m pytest tests/test_pipeline.py tests/test_modeling.py` | Orchestration, caching, training, ablation, feature importance, and test-scoring checks |
 | **Full Test Suite** | `python -m pytest` | Runs all unit and Spark integration tests |
 
-The pipeline generates report figures as its final stage. Both commands write to
-`results/figures/report_figures/` using the report's figure numbers and filenames.
-Figures that depend on optional results are generated when their saved inputs are
-available. A successful reporting run removes obsolete reporting filenames and
-previous outputs for figures whose inputs are unavailable.
+Report figures are written to `results/figures/report_figures/` using the report's figure numbers and filenames. Figures that depend on optional results are generated when their saved inputs are available, and any obsolete or unavailable figure outputs are cleaned up automatically.
 
 <details>
-<summary>Run individual data stages separately</summary>
+<summary>Run individual Stage 1–2 data commands separately (Stages 3–5 run via pipeline/main.py)</summary>
 
 ```bash
 python -m scripts.bts.download
@@ -124,6 +137,14 @@ python -m scripts.origin_weather.build_features
 ```
 
 </details>
+
+### Customizing the Pipeline (`config.json`)
+
+If you want to change the study window, split ratios, storage paths, or benchmark settings, edit `config.json`:
+
+* **Study period (`datasets.bts.start_month`, `datasets.bts.end_month`):** Choose the inclusive `YYYY-MM` range to download and model (default `2024-01` to `2026-01`; at least 3 months are required when using `split_percentages`).
+* **Chronological splits (`split_percentages` or `splits`):** By default, `split_percentages` assigns about 70% of calendar months to training, 15% to validation, and 15% to testing, rounded to whole months with at least one month per split. Configs with an explicit `splits` block use those exact date boundaries instead.
+* **Benchmarking (`benchmark`):** Adjust `workers`, `data_fractions`, `fixed_worker_for_size_scaling`, and `seed` used by `python pipeline/main.py --benchmark`.
 
 ---
 
